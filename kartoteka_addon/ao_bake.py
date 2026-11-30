@@ -1,0 +1,583 @@
+import bpy
+import bmesh
+import math
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+UV_NAME = "KRT_AO"
+IMG_NAME = "KRT_AO_bake"
+NODE_TAG = "krt_ao"
+FOLIAGE = ('Leaves', 'Needles', 'Bark', 'Trunk', 'Branch')
+SKIP = ('Glass', 'Curtain')
+WHITE_UV = (0.995, 0.995)
+
+
+def _mats(o):
+    return [s.material for s in o.material_slots if s.material]
+
+
+def _has(o, keys):
+    return any(k in m.name for m in _mats(o) for k in keys)
+
+
+def _bake_objects(context, s):
+    objs = [o for o in context.scene.objects if o.type == 'MESH' and o.visible_get()]
+    return [o for o in objs if not _has(o, FOLIAGE) and not _has(o, ('Glass',))]
+
+
+def _escape_dirs(n=24):
+    out = []
+    for i in range(n):
+        z = (i + 0.5) / n
+        r = math.sqrt(1 - z * z)
+        t = i * 2.39996
+        out.append(Vector((r * math.cos(t), r * math.sin(t), z)))
+    return out
+
+
+def _scene_bvh(context):
+    verts, polys = [], []
+    for o in context.scene.objects:
+        if o.type != 'MESH' or not o.visible_get() or _has(o, FOLIAGE):
+            continue
+        M = o.matrix_world
+        base = len(verts)
+        verts += [M @ v.co for v in o.data.vertices]
+        polys += [[base + i for i in p.vertices] for p in o.data.polygons]
+    return BVHTree.FromPolygons(verts, polys, epsilon=0.0)
+
+
+def _auto_receivers(o, bm, s, tree, dirs):
+    names = [m.name if m else '' for m in o.data.materials]
+    M = o.matrix_world
+    N = M.to_3x3()
+    seen, recv = set(), set()
+    for f in bm.faces:
+        if f.index in seen:
+            continue
+        part, stack = [], [f]
+        seen.add(f.index)
+        while stack:
+            g = stack.pop()
+            part.append(g)
+            for e in g.edges:
+                for h in e.link_faces:
+                    if h.index not in seen:
+                        seen.add(h.index)
+                        stack.append(h)
+        area = sum(g.calc_area() for g in part) * abs(M.determinant()) ** (2 / 3)
+        for g in part:
+            nm = names[g.material_index] if g.material_index < len(names) else ''
+            if any(k in nm for k in SKIP):
+                continue
+            if area >= s.min_part or nm.startswith('tag_') or 'outside' in nm:
+                recv.add(g.index)
+
+    def escapes(c, nrm):
+        q = nrm.to_track_quat('Z', 'Y')
+        for d in dirs:
+            w = q @ d
+            if tree.ray_cast(c + nrm * 0.02 + w * 0.02, w, 300)[0] is None:
+                return True
+        return False
+
+    outer = set()
+    for i in recv:
+        f = bm.faces[i]
+        nm = names[f.material_index] if f.material_index < len(names) else ''
+        c = M @ f.calc_center_median()
+        nrm = (N @ f.normal).normalized()
+        if 'outside' in nm or escapes(c, nrm) or escapes(c, -nrm):
+            outer.add(i)
+    grow = list(outer)
+    while grow:
+        nxt = []
+        for i in grow:
+            f = bm.faces[i]
+            for e in f.edges:
+                for h in e.link_faces:
+                    j = h.index
+                    if j in recv and j not in outer and h.normal.dot(f.normal) > 0.95:
+                        outer.add(j)
+                        nxt.append(j)
+        grow = nxt
+    return outer
+
+
+PREVIEW_TAG = "krt_ao_preview"
+
+
+def _principled_base(nt):
+    p = next((n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    return p.inputs.get('Base Color') if p else None
+
+
+def set_preview(on, only=False):
+    for m in bpy.data.materials:
+        if not m.use_nodes or not m.node_tree:
+            continue
+        nt = m.node_tree
+        parked = next((n for n in nt.nodes if n.get(PREVIEW_TAG) and n.get("krt_src")), None)
+        old = [n for n in nt.nodes if n.get(PREVIEW_TAG) and n.type != 'REROUTE']
+        for mix in old:
+            base = _principled_base(nt)
+            a = mix.inputs[6]
+            if base is not None:
+                keep = parked.inputs[0] if parked and parked.inputs[0].is_linked else (a if a.is_linked else None)
+                if keep is not None:
+                    nt.links.new(keep.links[0].from_socket, base)
+                elif mix.get("krt_col"):
+                    for l in list(base.links):
+                        nt.links.remove(l)
+                    base.default_value = mix["krt_col"]
+                else:
+                    for l in list(base.links):
+                        nt.links.remove(l)
+                    base.default_value = a.default_value
+            nt.nodes.remove(mix)
+        if parked:
+            nt.nodes.remove(parked)
+        if not on:
+            continue
+        img = next((n for n in nt.nodes if n.get(NODE_TAG) and n.type == 'TEX_IMAGE'), None)
+        base = _principled_base(nt)
+        if not img or base is None:
+            continue
+        mix = nt.nodes.new('ShaderNodeMix')
+        mix[PREVIEW_TAG] = 1
+        mix.data_type = 'RGBA'
+        mix.blend_type = 'MULTIPLY'
+        mix.inputs[0].default_value = 1.0
+        mix.location = (img.location.x + 250, img.location.y + 200)
+        if base.is_linked:
+            src = base.links[0].from_socket
+            if only:
+                r = nt.nodes.new('NodeReroute')
+                r[PREVIEW_TAG] = 1
+                r["krt_src"] = 1
+                r.location = (mix.location.x - 100, mix.location.y + 120)
+                nt.links.new(src, r.inputs[0])
+            else:
+                nt.links.new(src, mix.inputs[6])
+        else:
+            mix.inputs[6].default_value = base.default_value
+            mix["krt_col"] = list(base.default_value)
+        if only:
+            if mix.inputs[6].is_linked:
+                nt.links.remove(mix.inputs[6].links[0])
+            mix.inputs[6].default_value = (1, 1, 1, 1)
+        nt.links.new(img.outputs[0], mix.inputs[7])
+        nt.links.new(mix.outputs[2], base)
+
+
+def apply_preview(s):
+    set_preview(s.preview or s.ao_only, s.ao_only)
+
+
+def _preview_update(self, context):
+    if self.preview and self.ao_only:
+        self["ao_only"] = False
+    apply_preview(self)
+
+
+def _ao_only_update(self, context):
+    if self.ao_only and self.preview:
+        self["preview"] = False
+    apply_preview(self)
+
+
+@bpy.app.handlers.persistent
+def _save_pre(*_):
+    s = getattr(bpy.context.scene, "krt_ao", None)
+    if s and (s.preview or s.ao_only):
+        set_preview(False)
+
+
+@bpy.app.handlers.persistent
+def _save_post(*_):
+    s = getattr(bpy.context.scene, "krt_ao", None)
+    if s and (s.preview or s.ao_only):
+        apply_preview(s)
+
+
+class KRT_AOSettings(bpy.types.PropertyGroup):
+    preview: bpy.props.BoolProperty(name="Preview AO", default=False, update=_preview_update,
+                                    description="Show baked AO in the viewport (multiplies Base Color); never saved or exported")
+    ao_only: bpy.props.BoolProperty(name="AO Only", default=False, update=_ao_only_update,
+                                    description="Show only the baked AO texture in the viewport; never saved or exported")
+    strength: bpy.props.FloatProperty(name="Strength", default=2.5, min=0.5, max=6.0,
+                                      description="How dark the corners get")
+    distance: bpy.props.FloatProperty(name="Distance, m", default=2.5, min=0.2, max=20.0,
+                                      description="How far nearby surfaces cast occlusion")
+    floor: bpy.props.FloatProperty(name="Minimum", default=0.15, min=0.0, max=0.9,
+                                   description="Darkest value, avoids black spots")
+    resolution: bpy.props.EnumProperty(name="Resolution", default='4096',
+                                       items=[('1024', "1024", ""), ('2048', "2048", ""), ('4096', "4096", "")])
+    min_part: bpy.props.FloatProperty(name="Small parts up to, m²", default=0.3, min=0.0, max=10.0,
+                                      description="Small separate parts get no occlusion but still occlude others")
+    samples: bpy.props.IntProperty(name="Samples", default=256, min=16, max=2048)
+
+
+class KRT_OT_ao_prepare(bpy.types.Operator):
+    bl_idname = "object.krt_ao_prepare"
+    bl_label = "Prepare"
+    bl_description = "Find surfaces to bake and select them in Edit Mode; adjust the selection by hand if needed"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        s = context.scene.krt_ao
+        objs = _bake_objects(context, s)
+        if not objs:
+            self.report({'WARNING'}, "No suitable objects")
+            return {'CANCELLED'}
+        if context.object and context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        tree = _scene_bvh(context)
+        dirs = _escape_dirs()
+        total = 0
+        for o in objs:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bm.faces.ensure_lookup_table()
+            recv = _auto_receivers(o, bm, s, tree, dirs)
+            for f in bm.faces:
+                f.select = f.index in recv
+            bm.to_mesh(o.data)
+            bm.free()
+            total += len(recv)
+        bpy.ops.object.select_all(action='DESELECT')
+        for o in objs:
+            o.select_set(True)
+        context.view_layer.objects.active = objs[0]
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        self.report({'INFO'}, f"Selected faces: {total}. Adjust the selection and press Bake")
+        return {'FINISHED'}
+
+
+def _link_uv_explicit(objs):
+    for o in objs:
+        if not o.data.uv_layers:
+            continue
+        base = next((u.name for u in o.data.uv_layers if u.active_render), o.data.uv_layers[0].name)
+        if base == UV_NAME:
+            base = o.data.uv_layers[0].name
+        for m in _mats(o):
+            if not m.use_nodes:
+                continue
+            nt = m.node_tree
+            for n in list(nt.nodes):
+                if n.type == 'TEX_IMAGE' and not n.inputs['Vector'].is_linked:
+                    u = nt.nodes.new('ShaderNodeUVMap')
+                    u.uv_map = base
+                    nt.links.new(u.outputs[0], n.inputs['Vector'])
+
+
+def _clear(objs):
+    for o in objs:
+        uv = o.data.uv_layers.get(UV_NAME)
+        if uv:
+            o.data.uv_layers.remove(uv)
+        for m in _mats(o):
+            if not m.use_nodes:
+                continue
+            for n in [n for n in m.node_tree.nodes if n.get(NODE_TAG)]:
+                m.node_tree.nodes.remove(n)
+
+
+class KRT_OT_ao_bake(bpy.types.Operator):
+    bl_idname = "object.krt_ao_bake"
+    bl_label = "Bake"
+    bl_description = "Bake soft corner occlusion into a separate texture (second UV, glTF occlusion). In Edit Mode the current face selection is used"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        s = context.scene.krt_ao
+        res = int(s.resolution)
+        from_selection = context.object is not None and context.object.mode == 'EDIT'
+        if from_selection:
+            objs = [o for o in context.objects_in_mode if o.type == 'MESH']
+            bpy.ops.object.mode_set(mode='OBJECT')
+        else:
+            objs = _bake_objects(context, s)
+        if not objs:
+            self.report({'WARNING'}, "No suitable objects")
+            return {'CANCELLED'}
+
+        recv_by = {}
+        if not from_selection:
+            tree = _scene_bvh(context)
+            dirs = _escape_dirs()
+        for o in objs:
+            if from_selection:
+                recv_by[o.name] = {p.index for p in o.data.polygons if p.select}
+            else:
+                bm = bmesh.new()
+                bm.from_mesh(o.data)
+                bm.faces.ensure_lookup_table()
+                recv_by[o.name] = _auto_receivers(o, bm, s, tree, dirs)
+                bm.free()
+
+        prev = s.preview or s.ao_only
+        if prev:
+            set_preview(False)
+        _link_uv_explicit(objs)
+        _clear(objs)
+        users = {m for o in objs for m in _mats(o)}
+        others = [o for o in context.scene.objects if o.type == 'MESH' and o not in objs and any(m in users for m in _mats(o))]
+        _clear(others)
+
+        for o in objs + others:
+            base_render = next((u for u in o.data.uv_layers if u.active_render), None)
+            uv = o.data.uv_layers.new(name=UV_NAME)
+            if base_render:
+                base_render.active_render = True
+            o.data.uv_layers.active = uv
+        for o in others:
+            for loop_uv in o.data.uv_layers[UV_NAME].data:
+                loop_uv.uv = WHITE_UV
+
+        for o in objs:
+            for p in o.data.polygons:
+                p.select = p.index in recv_by[o.name]
+        bpy.ops.object.select_all(action='DESELECT')
+        for o in objs:
+            o.select_set(True)
+        context.view_layer.objects.active = objs[0]
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        bpy.ops.uv.select_all(action='SELECT')
+        bpy.ops.uv.smart_project(angle_limit=1.15, island_margin=0.002, area_weight=0.0, scale_to_bounds=False, correct_aspect=True)
+        bpy.ops.uv.average_islands_scale()
+        bpy.ops.uv.pack_islands(margin=0.0015, rotate=True, shape_method='CONCAVE', margin_method='FRACTION')
+        bpy.ops.object.mode_set(mode='OBJECT')
+        for o in objs:
+            recv = recv_by[o.name]
+            uvd = o.data.uv_layers[UV_NAME].data
+            for p in o.data.polygons:
+                for li in p.loop_indices:
+                    if p.index in recv:
+                        u = uvd[li].uv
+                        uvd[li].uv = (u.x * 0.98, u.y * 0.98)
+                    else:
+                        uvd[li].uv = WHITE_UV
+
+        img = bpy.data.images.get(IMG_NAME)
+        if img and (img.size[0] != res):
+            bpy.data.images.remove(img)
+            img = None
+        img = img or bpy.data.images.new(IMG_NAME, res, res, alpha=False)
+        for m in users:
+            if not m.use_nodes:
+                m.use_nodes = True
+            n = m.node_tree.nodes.new('ShaderNodeTexImage')
+            n[NODE_TAG] = 1
+            n.image = img
+            n.location = (-900, -600)
+            m.node_tree.nodes.active = n
+
+        sc = context.scene
+        keep = (sc.render.engine, sc.cycles.samples, sc.cycles.device, sc.render.bake.margin,
+                sc.world.light_settings.distance if sc.world else None)
+        hidden = []
+        for o in context.scene.objects:
+            if o.type == 'MESH' and not o.hide_render and (_has(o, ('Glass',)) or _has(o, FOLIAGE)):
+                o.hide_render = True
+                hidden.append(o)
+        try:
+            sc.render.engine = 'CYCLES'
+            try:
+                prefs = context.preferences.addons['cycles'].preferences
+                for t in ('OPTIX', 'CUDA', 'HIP', 'METAL', 'ONEAPI'):
+                    try:
+                        prefs.compute_device_type = t
+                        prefs.get_devices()
+                        if any(d.type == t for d in prefs.devices):
+                            for d in prefs.devices:
+                                d.use = d.type == t
+                            sc.cycles.device = 'GPU'
+                            break
+                    except TypeError:
+                        continue
+            except Exception:
+                pass
+            sc.cycles.samples = s.samples
+            if not sc.world:
+                sc.world = bpy.data.worlds.new("World")
+            sc.world.light_settings.distance = s.distance
+            sc.render.bake.margin = 6
+            sc.render.bake.use_clear = True
+
+            def bake():
+                bpy.ops.object.bake(type='AO', uv_layer=UV_NAME)
+                return np.array(img.pixels[:], dtype=np.float32).reshape(res, res, 4)[:, :, 0].copy()
+
+            def flip():
+                bpy.ops.object.mode_set(mode='EDIT')
+                bpy.ops.mesh.select_all(action='SELECT')
+                bpy.ops.mesh.flip_normals()
+                bpy.ops.object.mode_set(mode='OBJECT')
+
+            a = bake()
+            flip()
+            try:
+                b = bake()
+            finally:
+                flip()
+        finally:
+            for o in hidden:
+                o.hide_render = False
+            sc.render.engine, sc.cycles.samples, sc.cycles.device, sc.render.bake.margin = keep[:4]
+            if keep[4] is not None:
+                sc.world.light_settings.distance = keep[4]
+
+        v = np.maximum(a, b)
+        k = np.array([1, 2, 1], dtype=np.float32) / 4
+        v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 0, v)
+        v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 1, v)
+        v = np.clip(v, 0, 1) ** s.strength
+        v = s.floor + (1 - s.floor) * v
+        c = int(res * 0.985)
+        v[c:, c:] = 1.0
+        px = np.ones((res, res, 4), dtype=np.float32)
+        px[:, :, 0] = px[:, :, 1] = px[:, :, 2] = v
+        img.pixels.foreach_set(px.ravel())
+        img.pack()
+
+        grp = bpy.data.node_groups.get("glTF Material Output")
+        if not grp:
+            grp = bpy.data.node_groups.new("glTF Material Output", 'ShaderNodeTree')
+            grp.interface.new_socket("Occlusion", in_out='INPUT', socket_type='NodeSocketFloat')
+        for m in users:
+            nt = m.node_tree
+            n = next(x for x in nt.nodes if x.get(NODE_TAG) and x.type == 'TEX_IMAGE')
+            uvn = nt.nodes.new('ShaderNodeUVMap')
+            uvn[NODE_TAG] = 1
+            uvn.uv_map = UV_NAME
+            uvn.location = (-1100, -600)
+            nt.links.new(uvn.outputs[0], n.inputs['Vector'])
+            sep = nt.nodes.new('ShaderNodeSeparateColor')
+            sep[NODE_TAG] = 1
+            sep.location = (-650, -600)
+            nt.links.new(n.outputs[0], sep.inputs[0])
+            for x in [x for x in nt.nodes if x.type == 'GROUP' and x.node_tree and x.node_tree.name.startswith("glTF Material Output")]:
+                nt.nodes.remove(x)
+            g = nt.nodes.new('ShaderNodeGroup')
+            g[NODE_TAG] = 1
+            g.node_tree = grp
+            g.location = (-450, -600)
+            nt.links.new(sep.outputs[0], g.inputs["Occlusion"])
+
+        if prev:
+            apply_preview(s)
+        self.report({'INFO'}, f"AO baked: {res}px, {len(objs)} objects")
+        return {'FINISHED'}
+
+
+class KRT_OT_ao_clear(bpy.types.Operator):
+    bl_idname = "object.krt_ao_clear"
+    bl_label = "Clear AO"
+    bl_description = "Remove the baked AO UV map and nodes"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        if context.object and context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        context.scene.krt_ao.preview = False
+        context.scene.krt_ao.ao_only = False
+        objs = [o for o in context.scene.objects if o.type == 'MESH']
+        _clear(objs)
+        img = bpy.data.images.get(IMG_NAME)
+        if img:
+            bpy.data.images.remove(img)
+        return {'FINISHED'}
+
+
+class KRT_OT_ao_export(bpy.types.Operator):
+    bl_idname = "export_scene.krt_ao_glb"
+    bl_label = "Export GLB"
+    bl_description = "Export GLB with baked AO; modifiers are always applied"
+    filepath: bpy.props.StringProperty(subtype='FILE_PATH')
+    filter_glob: bpy.props.StringProperty(default="*.glb", options={'HIDDEN'})
+
+    def invoke(self, context, event):
+        if not self.filepath:
+            self.filepath = bpy.path.ensure_ext(bpy.path.abspath("//") + (bpy.path.display_name_from_filepath(bpy.data.filepath) or "model"), ".glb")
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        if context.object and context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        path = bpy.path.ensure_ext(self.filepath, ".glb")
+        sa = context.scene.krt_ao
+        prev = sa.preview or sa.ao_only
+        if prev:
+            set_preview(False)
+        try:
+            bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_image_format='AUTO',
+                                      export_extras=True, export_attributes=True, export_apply=True)
+        finally:
+            if prev:
+                apply_preview(sa)
+        self.report({'INFO'}, f"Saved: {path}")
+        return {'FINISHED'}
+
+
+class VIEW3D_PT_kartoteka_ao(bpy.types.Panel):
+    bl_label = "Bake AO"
+    bl_idname = "VIEW3D_PT_kartoteka_ao"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Kartoteka"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        s = context.scene.krt_ao
+        col = self.layout.column(align=True)
+        col.prop(s, "strength")
+        col.prop(s, "distance")
+        col.prop(s, "floor")
+        col.prop(s, "min_part")
+        col.prop(s, "samples")
+        col.prop(s, "resolution")
+        row = self.layout.row(align=True)
+        row.prop(s, "preview", toggle=True, icon='HIDE_OFF')
+        row.prop(s, "ao_only", toggle=True, icon='IMAGE_ALPHA')
+        col = self.layout.column(align=True)
+        col.operator(KRT_OT_ao_prepare.bl_idname, icon='RESTRICT_SELECT_OFF')
+        col.operator(KRT_OT_ao_bake.bl_idname, icon='RENDER_STILL')
+        col.operator(KRT_OT_ao_clear.bl_idname, icon='TRASH')
+
+
+class VIEW3D_PT_kartoteka_ao_export(bpy.types.Panel):
+    bl_label = "Export"
+    bl_idname = "VIEW3D_PT_kartoteka_export"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Kartoteka"
+    bl_order = 102
+
+    def draw(self, context):
+        self.layout.operator(KRT_OT_ao_export.bl_idname, icon='EXPORT')
+
+
+classes = (KRT_AOSettings, KRT_OT_ao_prepare, KRT_OT_ao_bake, KRT_OT_ao_clear, KRT_OT_ao_export, VIEW3D_PT_kartoteka_ao_export, VIEW3D_PT_kartoteka_ao)
+
+
+def register():
+    for c in classes:
+        bpy.utils.register_class(c)
+    bpy.types.Scene.krt_ao = bpy.props.PointerProperty(type=KRT_AOSettings)
+    bpy.app.handlers.save_pre.append(_save_pre)
+    bpy.app.handlers.save_post.append(_save_post)
+
+
+def unregister():
+    for h, f in ((bpy.app.handlers.save_pre, _save_pre), (bpy.app.handlers.save_post, _save_post)):
+        if f in h:
+            h.remove(f)
+    del bpy.types.Scene.krt_ao
+    for c in reversed(classes):
+        bpy.utils.unregister_class(c)
