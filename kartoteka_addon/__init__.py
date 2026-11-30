@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Kartoteka Addon",
     "author": "Demian, Nivis",
-    "version": (1, 2, 6),
+    "version": (1, 2, 7),
     "blender": (4, 0, 0),
     "location": "View3D > UI > Kartoteka",
     "description": "Kartoteka Addon for Blender",
@@ -19,7 +19,8 @@ from . import (fast_apply, place_pivot, add_modifiers, new_group, helper_panel,
                uv_scale,
                material_tools,
                quest_check,
-               ao_bake)
+               ao_bake,
+               translations)
 
 modules = [fast_apply, place_pivot, add_modifiers, new_group, helper_panel,
            operators, preview_panel,
@@ -29,7 +30,8 @@ modules = [fast_apply, place_pivot, add_modifiers, new_group, helper_panel,
            uv_scale,
            material_tools,
            quest_check,
-           ao_bake]
+           ao_bake,
+           translations]
 
 SAVE_FILE = os.path.join(os.path.expanduser("~"), "blender_render_settings.json")
 

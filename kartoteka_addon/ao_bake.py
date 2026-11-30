@@ -22,7 +22,8 @@ def _has(o, keys):
 
 
 def _bake_objects(context, s):
-    objs = [o for o in context.scene.objects if o.type == 'MESH' and o.visible_get()]
+    sel = [o for o in context.selected_objects if o.type == 'MESH']
+    objs = sel or [o for o in context.scene.objects if o.type == 'MESH' and o.visible_get()]
     return [o for o in objs if not _has(o, FOLIAGE) and not _has(o, ('Glass',))]
 
 
@@ -222,7 +223,7 @@ class KRT_AOSettings(bpy.types.PropertyGroup):
 class KRT_OT_ao_prepare(bpy.types.Operator):
     bl_idname = "object.krt_ao_prepare"
     bl_label = "Prepare"
-    bl_description = "Find surfaces to bake and select them in Edit Mode; adjust the selection by hand if needed"
+    bl_description = "Find surfaces to bake on the selected objects (or the whole scene if nothing is selected) and select them in Edit Mode; adjust the selection by hand if needed"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -289,7 +290,7 @@ def _clear(objs):
 class KRT_OT_ao_bake(bpy.types.Operator):
     bl_idname = "object.krt_ao_bake"
     bl_label = "Bake"
-    bl_description = "Bake soft corner occlusion into a separate texture (second UV, glTF occlusion). In Edit Mode the current face selection is used"
+    bl_description = "Bake soft corner occlusion of the selected objects (or the whole scene) into a separate texture (second UV, glTF occlusion). In Edit Mode the current face selection is used"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -552,7 +553,7 @@ class VIEW3D_PT_kartoteka_ao(bpy.types.Panel):
 
 
 class VIEW3D_PT_kartoteka_ao_export(bpy.types.Panel):
-    bl_label = "Export"
+    bl_label = "Kartoteka Export"
     bl_idname = "VIEW3D_PT_kartoteka_export"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'

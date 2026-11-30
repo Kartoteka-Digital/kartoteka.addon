@@ -9,7 +9,7 @@ material, scale UVs to the 1 m² standard, render 1:1 previews and form icons, m
 from one sidebar tab.
 
 ![Status](https://img.shields.io/badge/status-active-2ea043)
-![Version](https://img.shields.io/badge/version-1.2.6-4c9a4f)
+![Version](https://img.shields.io/badge/version-1.2.7-4c9a4f)
 ![Blender](https://img.shields.io/badge/Blender-4.0%2B-E87D0D?logo=blender&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-bpy-3776AB?logo=python&logoColor=white)
 
@@ -24,6 +24,8 @@ from one sidebar tab.
 3. The panels appear in the 3D Viewport sidebar (`N`) under the **Kartoteka** tab.
 
 Blender **4.0+**; ships `bl_ext.json` for the 4.2 extension format as well.
+
+The UI is available in 19 languages: it follows Blender's interface language, or pick one in the add-on preferences (**Language**).
 
 <img src="images/thumbnail.png" width="320" alt="Kartoteka sidebar">
 
@@ -47,23 +49,24 @@ Panel that checks the selected objects (or the whole scene) for Meta Quest:
 - **Same material, separate objects** — click a row to select those objects, merge them per material or **Merge All by Material**
 - **Not power of two** textures (not compressed on Quest) — click to select the objects using the image, resize to the nearest power of two or pick other sizes from the dropdowns, or **Resize All to Nearest**. UVs and tiling stay the same; resized images are packed into the .blend
 
-### Export
+### Kartoteka Export
 Panel right after Quest Check:
 - **Export GLB** — glTF binary with the baked AO; modifiers are always applied
 
 ### Bake AO
 Soft ambient occlusion in corners, baked into a separate texture on a second UV map and exported as glTF occlusion (works in the Kartoteka viewer, design and the apps):
 - **Prepare** — finds the large surfaces (walls, floors, roofs, paving, `tag_*`, `*-outside`) and selects them in Edit Mode so you can adjust the selection
+- Works on the selected objects (the whole scene if nothing is selected)
 - **Bake** — unwraps those faces into one atlas and bakes AO on the GPU; in Edit Mode it uses your face selection. Small separate parts, glass and trees get no AO but small parts still occlude others
 - **Strength**, **Distance**, **Minimum**, **Small parts up to**, **Samples**, **Resolution**
 - **Preview AO** / **AO Only** — show the bake in the viewport (Material Preview); switched off automatically for .blend saves and the Export GLB button
 - **Clear AO** — removes the AO UV map and nodes
 
-### Preview
+### Previews & Icons
 - **Create a 1:1 preview** and **Create a form icon (3:4)** — EEVEE Next render with a chosen camera framing and distance
 - **Render / Skybox / Compositing settings** — HDRI, rotation, blur, output path
 
-### Morph
+### Morph: Stretch by Size
 - Stretch points by given parameters and start sizes (Full Width, Proportional, Direction)
 
 ### Custom Properties

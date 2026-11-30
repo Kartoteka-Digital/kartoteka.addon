@@ -74,6 +74,7 @@ class OBJECT_OT_add_custom_properties(Operator):
 class VIEW3D_PT_custom_properties_button(Panel):
     """Simple panel with just a button to add custom properties"""
     bl_label = "Custom Properties"
+    bl_options = {'DEFAULT_CLOSED'}
     bl_idname = "VIEW3D_PT_kartoteka_custom_properties"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'

@@ -30,7 +30,7 @@ def list_skybox_files():
     for fname in os.listdir(path):
         ext = os.path.splitext(fname)[1].lower()
         if ext in (".hdr", ".exr", ".png", ".jpg", ".jpeg"):
-            items.append((fname, fname, f"Использовать {fname} в качестве скайбокса"))
+            items.append((fname, fname, f"Use {fname} as the skybox"))
     items.sort(key=lambda x: x[0].lower())
     return items
 

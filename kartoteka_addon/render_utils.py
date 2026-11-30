@@ -83,5 +83,5 @@ def set_film_transparency(enable: bool):
     """
     scene = bpy.context.scene
     scene.render.film_transparent = enable
-    state = "включена" if enable else "выключена"
-    print(f"[INFO] Прозрачность фона рендера {state}.")
+    state = "on" if enable else "off"
+    print(f"[INFO] Transparent render background {state}.")

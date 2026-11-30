@@ -69,7 +69,7 @@ def check_layer_exists(layer_name, operator=None):
     """
     scene = bpy.context.scene
     if layer_name not in scene.view_layers:
-        message = f"Ошибка: Слой '{layer_name}' не найден! Создайте его перед выполнением скрипта."
+        message = f"Error: layer '{layer_name}' not found. Create it first."
         print(message)  # Вывод в консоль Blender
 
         if operator:
@@ -137,7 +137,7 @@ def create_new_layer():
 
 class OBJECT_OT_RenderObjectPreview(Operator):
     bl_idname = "object.render_object_preview"
-    bl_label = "Создать превью"
+    bl_label = "Create Preview"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -147,7 +147,7 @@ class OBJECT_OT_RenderObjectPreview(Operator):
 
         selected_objs = [obj for obj in context.selected_objects if obj.type == 'MESH']
         if not selected_objs:
-            self.report({'WARNING'}, "Нет выделенных объектов!")
+            self.report({'WARNING'}, "No objects selected")
             return {'CANCELLED'}
 
         move_selected_objects_to_collection(selected_objs)
@@ -155,7 +155,7 @@ class OBJECT_OT_RenderObjectPreview(Operator):
 
         active_obj = context.active_object
         if not active_obj:
-            self.report({'WARNING'}, "Нет активного объекта!")
+            self.report({'WARNING'}, "No active object")
             return {'CANCELLED'}
 
         create_new_layer()
@@ -181,7 +181,7 @@ class OBJECT_OT_RenderObjectPreview(Operator):
 
         if not check_layer_exists("ViewLayer") or not check_layer_exists("Skybox_Layer"):
             self.report({'ERROR'},
-                        "Отсутствует один из слоёв: 'ViewLayer' или 'Skybox_Layer'. Создайте их перед запуском.")
+                        "Layer 'ViewLayer' or 'Skybox_Layer' is missing. Create them first.")
             return {'CANCELLED'}
 
         setup_compositing_nodes_for_preview()
@@ -199,7 +199,7 @@ class OBJECT_OT_RenderObjectPreview(Operator):
 
         bpy.data.images['Render Result'].save_render(filepath=output_path)
 
-        self.report({'INFO'}, f"Иконка сохранена: {output_path}")
+        self.report({'INFO'}, f"Icon saved: {output_path}")
 
         delete_rendered_images()
 
@@ -207,9 +207,9 @@ class OBJECT_OT_RenderObjectPreview(Operator):
 
 
 class OBJECT_OT_RenderObjectIcon(Operator):
-    """Создает иконку выделенного объекта (один рендер на ViewLayer)."""
+    """Render an icon of the selected object (one render per ViewLayer)"""
     bl_idname = "object.render_object_icon"
-    bl_label = "Создать иконку"
+    bl_label = "Create Icon"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -219,14 +219,14 @@ class OBJECT_OT_RenderObjectIcon(Operator):
 
         selected_objs = [obj for obj in context.selected_objects if obj.type == 'MESH']
         if not selected_objs:
-            self.report({'WARNING'}, "Нет выделенных объектов!")
+            self.report({'WARNING'}, "No objects selected")
             return {'CANCELLED'}
 
         move_selected_objects_to_collection(selected_objs)
         center, size = calculate_objects_bounds(selected_objs)
         active_obj = context.active_object
         if not active_obj:
-            self.report({'WARNING'}, "Нет активного объекта!")
+            self.report({'WARNING'}, "No active object")
             return {'CANCELLED'}
 
         camera_position = scene.render_settings.camera_position
@@ -259,7 +259,7 @@ class OBJECT_OT_RenderObjectIcon(Operator):
 
         bpy.data.images['Render Result'].save_render(filepath=output_path)
 
-        self.report({'INFO'}, f"Иконка сохранена: {output_path}")
+        self.report({'INFO'}, f"Icon saved: {output_path}")
 
         delete_rendered_images()
 
@@ -267,15 +267,15 @@ class OBJECT_OT_RenderObjectIcon(Operator):
 
 
 class OBJECT_OT_SetSavePath(Operator):
-    """Выбирает путь для сохранения рендеров"""
+    """Choose the folder for saved renders"""
     bl_idname = "object.set_save_path"
-    bl_label = "Выбрать путь сохранения"
+    bl_label = "Choose Save Path"
 
     filepath: StringProperty(subtype="DIR_PATH")
 
     def execute(self, context):
         context.scene.render_settings.save_path = self.filepath
-        self.report({'INFO'}, f"Путь сохранения установлен: {self.filepath}")
+        self.report({'INFO'}, f"Save path set: {self.filepath}")
         return {'FINISHED'}
 
     def invoke(self, context, event):

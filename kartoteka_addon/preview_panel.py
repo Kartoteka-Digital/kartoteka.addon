@@ -6,8 +6,8 @@ from .skybox_manager import list_skybox_files, setup_hdr_world
 
 class RenderSettings(PropertyGroup):
     render_engine: EnumProperty(
-        name="Движок рендера",
-        description="Выберите движок рендера",
+        name="Render Engine",
+        description="Choose the render engine",
         items=[
             ('BLENDER_EEVEE_NEXT', "EEVEE Next", ""),
             ('CYCLES', "Cycles", ""),
@@ -18,19 +18,19 @@ class RenderSettings(PropertyGroup):
     # --- Параметры для вкладки "Камера" ---
 
     camera_position: EnumProperty(
-        name="Позиция камеры",
-        description="Положение камеры относительно объекта",
+        name="Camera Position",
+        description="Camera position relative to the object",
         items=[
-            ('GENERAL', "Общий план", "Камера общего плана"),
-            ('LEFT', "Слева", "Камера слева"),
-            ('RIGHT', "Справа", "Камера справа"),
+            ('GENERAL', "Wide Shot", "Wide shot camera"),
+            ('LEFT', "Left", "Camera on the left"),
+            ('RIGHT', "Right", "Camera on the right"),
         ],
         default='GENERAL'
     )
 
     camera_distance: FloatProperty(
         name="Camera Distance",
-        description="Дистанция Камеры",
+        description="Camera distance",
         default=2.5,
         min=-0.0,
         max=5.0,
@@ -40,7 +40,7 @@ class RenderSettings(PropertyGroup):
 
     compositing_blur: FloatProperty(
         name="Blur",
-        description="Размытие заднего фона",
+        description="Background blur",
         default=0.0,
         min=-0.0,
         max=1.0,
@@ -58,14 +58,14 @@ class RenderSettings(PropertyGroup):
 
     skybox_file: EnumProperty(
         name="Skybox",
-        description="Выберите HDRI из папки assets",
+        description="Choose an HDRI from the assets folder",
         items=lambda self, context: list_skybox_files(),
         update=update_skybox_file
     )
 
     skybox_rotation: FloatProperty(
         name="Rotation",
-        description="Поворот HDRI по Z",
+        description="HDRI rotation around Z",
         default=0.0,
         min=-360.0,
         max=360.0,
@@ -74,14 +74,14 @@ class RenderSettings(PropertyGroup):
 
     save_path: StringProperty(
         name="Save Path",
-        description="Путь для сохранения рендеров",
+        description="Folder for saved renders",
         subtype='DIR_PATH',
         default=os.path.join(os.path.expanduser("~"), "Desktop")  # Рабочий стол
     )
 
 
 class OBJECT_PT_MainPanel(Panel):
-    bl_label = "Kartoteka Preview"
+    bl_label = "Previews & Icons"
     bl_idname = "OBJECT_PT_main_panel"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -91,26 +91,26 @@ class OBJECT_PT_MainPanel(Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.label(text="Быстрое превью объекта")
+        layout.label(text="Quick object preview")
 
         layout.separator()
 
         # Кнопка "Создать превью"
         layout.operator("object.render_object_preview",
-                        text="Создать превью 1:1",
+                        text="Create Preview 1:1",
                         icon='RENDER_STILL')
 
         # Кнопка "Создать иконку" (использует другой оператор!)
         layout.operator("object.render_object_icon",
-                        text="Создать иконку формы 3:4",
+                        text="Create Form Icon 3:4",
                         icon='RESTRICT_RENDER_OFF')
 
-        layout.prop(context.scene.render_settings, "save_path", text="Путь сохранения")
-        layout.operator("object.set_save_path", text="Выбрать путь")
+        layout.prop(context.scene.render_settings, "save_path", text="Save Path")
+        layout.operator("object.set_save_path", text="Choose Path")
 
 
 class OBJECT_PT_RenderPanel(Panel):
-    bl_label = "Настройки рендера"
+    bl_label = "Render Settings"
     bl_idname = "OBJECT_PT_render_panel"
     bl_parent_id = "OBJECT_PT_main_panel"  # Указываем родительскую панель
     bl_space_type = 'VIEW_3D'
@@ -123,15 +123,15 @@ class OBJECT_PT_RenderPanel(Panel):
         scene = context.scene
 
         # Свойства из PropertyGroup
-        layout.prop(scene.render_settings, "render_engine", text="Движок")
-        layout.prop(scene.render_settings, "camera_position", text="Камера")
-        layout.prop(scene.render_settings, "camera_distance", text="Дистанция")
+        layout.prop(scene.render_settings, "render_engine", text="Engine")
+        layout.prop(scene.render_settings, "camera_position", text="Camera")
+        layout.prop(scene.render_settings, "camera_distance", text="Distance")
 
         layout.separator()
 
 
 class OBJECT_PT_SkyboxPanel(Panel):
-    bl_label = "Настройки Skybox"
+    bl_label = "Skybox Settings"
     bl_idname = "OBJECT_PT_skybox_panel"
     bl_parent_id = "OBJECT_PT_main_panel"  # Указываем родительскую панель
     bl_space_type = 'VIEW_3D'
@@ -148,7 +148,7 @@ class OBJECT_PT_SkyboxPanel(Panel):
 
 
 class OBJECT_PT_CompositingPanel(Panel):
-    bl_label = "Настройки Compositing"
+    bl_label = "Compositing Settings"
     bl_idname = "OBJECT_PT_compositing_panel"
     bl_parent_id = "OBJECT_PT_main_panel"  # Указываем родительскую панель
     bl_space_type = 'VIEW_3D'

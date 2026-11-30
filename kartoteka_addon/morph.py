@@ -4,7 +4,7 @@ bl_info = {
     "version": (1, 0),
     "blender": (3, 0, 0),
     "location": "View3D > Sidebar > Item Tab",
-    "description": "Показывает координаты выбранных точек в режиме редактирования",
+    "description": "Shows the coordinates of the selected points in Edit Mode",
     "category": "Mesh",
 }
 
@@ -26,7 +26,7 @@ def calculate_multiplier(full_width, point):
         multiplier = abs(half_width / point)
         return multiplier
     except Exception as e:
-        return f"Ошибка: {e}"
+        return f"Error: {e}"
     
 def calculate_difference(start, end):
     return end - start
@@ -44,7 +44,7 @@ class Multiplier_Operator(bpy.types.Operator):
         selected_objects = [obj for obj in context.selected_objects if obj.type == 'MESH']
 
         if not selected_objects:
-            self.report({'WARNING'}, "Нет выделенных мешей")
+            self.report({'WARNING'}, "No meshes selected")
             return {'CANCELLED'}
         
         obj = context.active_object
@@ -86,7 +86,7 @@ class Multiplier_Operator(bpy.types.Operator):
             axis = 'y'
             target = full_width / 2
         else:
-            self.report({'WARNING'}, "Направление не выбрано")
+            self.report({'WARNING'}, "No direction chosen")
             return {'CANCELLED'}
         
         if context.scene.is_prop:
@@ -208,7 +208,7 @@ def get_zero_count():
     return zero_points
 
 class VIEW3D_PT_COORDINATES(bpy.types.Panel):
-    bl_label = "Kartoteka Morph"
+    bl_label = "Morph: Stretch by Size"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Kartoteka"
@@ -248,7 +248,7 @@ def dropdown_items(self, context):
     ]
 
 def print_selection(self, context):
-    message = f"Вы выбрали 1: {self.direction_dropdown}"
+    message = f"Selected: {self.direction_dropdown}"
     print(message)
 
 class PANEL_OT_print_dropdown(bpy.types.Operator):
@@ -257,7 +257,7 @@ class PANEL_OT_print_dropdown(bpy.types.Operator):
 
     def execute(self, context):
         selected = context.scene.direction_dd
-        self.report({'INFO'}, f"Вы выбрали: {selected}")
+        self.report({'INFO'}, f"Selected: {selected}")
         return {'FINISHED'}
 
 def register():

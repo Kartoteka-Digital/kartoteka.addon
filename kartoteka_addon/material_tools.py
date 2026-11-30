@@ -81,6 +81,7 @@ class OBJECT_OT_rename_material(Operator):
 
 class VIEW3D_PT_materials_panel(Panel):
     bl_label = "Materials on the Objects"
+    bl_options = {'DEFAULT_CLOSED'}
     bl_idname = "VIEW3D_PT_kartoteka_materials"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
