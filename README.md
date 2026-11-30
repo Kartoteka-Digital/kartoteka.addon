@@ -9,7 +9,7 @@ material, scale UVs to the 1 m² standard, render 1:1 previews and form icons, m
 from one sidebar tab.
 
 ![Status](https://img.shields.io/badge/status-active-2ea043)
-![Version](https://img.shields.io/badge/version-1.2.3-4c9a4f)
+![Version](https://img.shields.io/badge/version-1.2.6-4c9a4f)
 ![Blender](https://img.shields.io/badge/Blender-4.0%2B-E87D0D?logo=blender&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-bpy-3776AB?logo=python&logoColor=white)
 
@@ -46,6 +46,18 @@ Panel that checks the selected objects (or the whole scene) for Meta Quest:
 - **Draw calls**, small objects and texture memory on Quest
 - **Same material, separate objects** — click a row to select those objects, merge them per material or **Merge All by Material**
 - **Not power of two** textures (not compressed on Quest) — click to select the objects using the image, resize to the nearest power of two or pick other sizes from the dropdowns, or **Resize All to Nearest**. UVs and tiling stay the same; resized images are packed into the .blend
+
+### Export
+Panel right after Quest Check:
+- **Export GLB** — glTF binary with the baked AO; modifiers are always applied
+
+### Bake AO
+Soft ambient occlusion in corners, baked into a separate texture on a second UV map and exported as glTF occlusion (works in the Kartoteka viewer, design and the apps):
+- **Prepare** — finds the large surfaces (walls, floors, roofs, paving, `tag_*`, `*-outside`) and selects them in Edit Mode so you can adjust the selection
+- **Bake** — unwraps those faces into one atlas and bakes AO on the GPU; in Edit Mode it uses your face selection. Small separate parts, glass and trees get no AO but small parts still occlude others
+- **Strength**, **Distance**, **Minimum**, **Small parts up to**, **Samples**, **Resolution**
+- **Preview AO** / **AO Only** — show the bake in the viewport (Material Preview); switched off automatically for .blend saves and the Export GLB button
+- **Clear AO** — removes the AO UV map and nodes
 
 ### Preview
 - **Create a 1:1 preview** and **Create a form icon (3:4)** — EEVEE Next render with a chosen camera framing and distance
