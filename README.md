@@ -27,7 +27,7 @@ Blender **4.0+**; ships `bl_ext.json` for the 4.2 extension format as well.
 
 The UI is available in 19 languages: it follows Blender's interface language, or pick one in the add-on preferences (**Language**).
 
-<img src="images/thumbnail.png" width="320" alt="Kartoteka sidebar">
+<img src="images/sidebar.png" width="320" alt="Kartoteka sidebar">
 
 ## Panels
 
