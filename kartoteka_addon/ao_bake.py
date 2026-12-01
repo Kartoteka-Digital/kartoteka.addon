@@ -27,6 +27,25 @@ def _bake_objects(context, s):
     return [o for o in objs if not _has(o, FOLIAGE) and not _has(o, ('Glass',))]
 
 
+def _push_pull(v, mask):
+    vals, masks = [v * mask], [mask.astype(np.float32)]
+    while vals[-1].shape[0] > 1:
+        pv, pm = vals[-1], masks[-1]
+        h, w = pv.shape[0] // 2 * 2, pv.shape[1] // 2 * 2
+        sv = pv[:h, :w].reshape(h // 2, 2, w // 2, 2).sum((1, 3))
+        sm = pm[:h, :w].reshape(h // 2, 2, w // 2, 2).sum((1, 3))
+        vals.append(sv)
+        masks.append(sm)
+    fill = np.where(masks[-1] > 0, vals[-1] / np.maximum(masks[-1], 1e-6), 1.0)
+    for lv in range(len(vals) - 2, -1, -1):
+        pv, pm = vals[lv], masks[lv]
+        avg = np.where(pm > 0, pv / np.maximum(pm, 1e-6), 0)
+        up = np.repeat(np.repeat(fill, 2, 0), 2, 1)
+        up = np.pad(up, ((0, pv.shape[0] - up.shape[0]), (0, pv.shape[1] - up.shape[1])), mode='edge')
+        fill = np.where(pm > 0, avg, up)
+    return np.where(mask, v, fill)
+
+
 def _escape_dirs(n=24):
     out = []
     for i in range(n):
@@ -217,6 +236,7 @@ class KRT_AOSettings(bpy.types.PropertyGroup):
                                        items=[('1024', "1024", ""), ('2048', "2048", ""), ('4096', "4096", "")])
     min_part: bpy.props.FloatProperty(name="Small parts up to, m²", default=0.3, min=0.0, max=10.0,
                                       description="Small separate parts get no occlusion but still occlude others")
+    weld: bpy.props.BoolProperty(name="Weld", default=True, options={'HIDDEN'})
     samples: bpy.props.IntProperty(name="Samples", default=256, min=16, max=2048)
 
 
@@ -307,7 +327,7 @@ class KRT_OT_ao_bake(bpy.types.Operator):
             return {'CANCELLED'}
 
         # сварить разрезанные по треугольникам меши: иначе каждый треугольник — свой остров развёртки и затенение идёт ступеньками по треугольникам; плоское затенение — как было
-        for o in objs:
+        for o in (objs if s.weld else []):
             bm = bmesh.new()
             bm.from_mesh(o.data)
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
@@ -450,8 +470,8 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                 sc.world.light_settings.distance = keep[4]
 
         v = np.maximum(a, b)
-        # пустое место атласа — белое: иначе чёрный фон через мип-уровни и размытие затекает в края островов полосами
-        v[(a <= 0) & (b <= 0)] = 1.0
+        # пустое место атласа заполняем цветом ближайших островов (push-pull): ни чёрный, ни белый фон не затекает в края полосами
+        v = _push_pull(v, ~((a <= 0) & (b <= 0)))
         k = np.array([1, 2, 1], dtype=np.float32) / 4
         v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 0, v)
         v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 1, v)
