@@ -9,7 +9,8 @@ UV_NAME = "KRT_AO"
 IMG_NAME = "KRT_AO_bake"
 NODE_TAG = "krt_ao"
 FOLIAGE = ('Leaves', 'Needles', 'Bark', 'Trunk', 'Branch')
-SKIP = ('Glass', 'Curtain')
+# мягкая ткань (подушки, обивка) прижата к каркасу и запекается чёрной — затенение ей не нужно
+SKIP = ('Glass', 'Curtain', 'Cloth', 'Fabric', 'Textile')
 WHITE_UV = (0.995, 0.995)
 
 
@@ -327,7 +328,9 @@ class KRT_OT_ao_bake(bpy.types.Operator):
             return {'CANCELLED'}
 
         # сварить разрезанные по треугольникам меши: иначе каждый треугольник — свой остров развёртки и затенение идёт ступеньками по треугольникам; плоское затенение — как было
-        for o in (objs if s.weld else []):
+        # только крупные поверхности (стены, полы — tag_/outside): сварка остальных деталей ломала затенение мебели и рам
+        weld_objs = [o for o in objs if s.weld and any(m and (m.name.startswith('tag_') or 'outside' in m.name) for m in o.data.materials)]
+        for o in weld_objs:
             bm = bmesh.new()
             bm.from_mesh(o.data)
             bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
