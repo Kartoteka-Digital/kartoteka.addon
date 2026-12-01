@@ -369,6 +369,10 @@ class KRT_OT_ao_bake(bpy.types.Operator):
         _clear(others)
 
         for o in objs + others:
+            # без своей развёртки слой затенения стал бы первым (TEXCOORD_0), а glTF читает затенение из второго:
+            # движок брал бы угол атласа и деталь выходила тёмной (балконы ЖК)
+            if len(o.data.uv_layers) == 0:
+                o.data.uv_layers.new(name="UVMap")
             base_render = next((u for u in o.data.uv_layers if u.active_render), None)
             uv = o.data.uv_layers.new(name=UV_NAME)
             if base_render:
