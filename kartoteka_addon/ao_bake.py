@@ -306,6 +306,22 @@ class KRT_OT_ao_bake(bpy.types.Operator):
             self.report({'WARNING'}, "No suitable objects")
             return {'CANCELLED'}
 
+        # сварить разрезанные по треугольникам меши: иначе каждый треугольник — свой остров развёртки и затенение идёт ступеньками по треугольникам; плоское затенение — как было
+        for o in objs:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+            for f in bm.faces:
+                f.smooth = False
+            bm.to_mesh(o.data)
+            bm.free()
+            if "custom_normal" in o.data.attributes:
+                o.data.attributes.remove(o.data.attributes["custom_normal"])
+            elif getattr(o.data, "has_custom_normals", False):
+                try:
+                    o.data.free_normals_split()
+                except Exception:
+                    pass
         recv_by = {}
         if not from_selection:
             tree = _scene_bvh(context)
