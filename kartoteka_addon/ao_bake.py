@@ -407,7 +407,7 @@ class KRT_OT_ao_bake(bpy.types.Operator):
             if not sc.world:
                 sc.world = bpy.data.worlds.new("World")
             sc.world.light_settings.distance = s.distance
-            sc.render.bake.margin = 6
+            sc.render.bake.margin = 16
             sc.render.bake.use_clear = True
 
             def bake():
@@ -434,6 +434,8 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                 sc.world.light_settings.distance = keep[4]
 
         v = np.maximum(a, b)
+        # пустое место атласа — белое: иначе чёрный фон через мип-уровни и размытие затекает в края островов полосами
+        v[(a <= 0) & (b <= 0)] = 1.0
         k = np.array([1, 2, 1], dtype=np.float32) / 4
         v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 0, v)
         v = np.apply_along_axis(lambda r: np.convolve(r, k, mode='same'), 1, v)
