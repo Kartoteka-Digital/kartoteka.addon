@@ -134,6 +134,23 @@ def _principled_base(nt):
     return p.inputs.get('Base Color') if p else None
 
 
+# AO из загруженного glTF: картинка, подключённая к входу Occlusion группы glTF Material Output
+def _imported_ao(nt):
+    for g in nt.nodes:
+        if g.type != 'GROUP' or not g.node_tree or not g.node_tree.name.startswith("glTF"):
+            continue
+        sock = g.inputs.get("Occlusion")
+        node = sock.links[0].from_node if sock and sock.is_linked else None
+        for _ in range(4):
+            if node is None or node.type == 'TEX_IMAGE':
+                break
+            src = next((i for i in node.inputs if i.is_linked), None)
+            node = src.links[0].from_node if src else None
+        if node is not None and node.type == 'TEX_IMAGE' and node.image:
+            return node
+    return None
+
+
 def set_preview(on, only=False):
     for m in bpy.data.materials:
         if not m.use_nodes or not m.node_tree:
@@ -161,7 +178,7 @@ def set_preview(on, only=False):
             nt.nodes.remove(parked)
         if not on:
             continue
-        img = next((n for n in nt.nodes if n.get(NODE_TAG) and n.type == 'TEX_IMAGE'), None)
+        img = next((n for n in nt.nodes if n.get(NODE_TAG) and n.type == 'TEX_IMAGE'), None) or _imported_ao(nt)
         base = _principled_base(nt)
         if not img or base is None:
             continue
