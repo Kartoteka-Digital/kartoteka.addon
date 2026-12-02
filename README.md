@@ -9,7 +9,7 @@ material, scale UVs to the 1 m² standard, render 1:1 previews and form icons, m
 from one sidebar tab.
 
 ![Status](https://img.shields.io/badge/status-active-2ea043)
-![Version](https://img.shields.io/badge/version-1.2.9-4c9a4f)
+![Version](https://img.shields.io/badge/version-1.2.10-4c9a4f)
 ![Blender](https://img.shields.io/badge/Blender-4.0%2B-E87D0D?logo=blender&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-bpy-3776AB?logo=python&logoColor=white)
 
