@@ -38,6 +38,9 @@ class AddonPrefs(bpy.types.AddonPreferences):
         layout = self.layout
         layout.prop(self, "language")
         layout.prop(self, "show_statistics")
+        row = layout.row()
+        row.operator("object.krt_ao_reset", icon='LOOP_BACK')
+        row.operator("wm.krt_crash_report", icon='ERROR')
 
 def register():
     bpy.utils.register_class(AddonPrefs)

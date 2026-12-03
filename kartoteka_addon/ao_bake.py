@@ -1,4 +1,8 @@
 import bpy
+import glob
+import json
+import os
+import tempfile
 import bmesh
 import math
 import numpy as np
@@ -249,23 +253,76 @@ def _save_post(*_):
         apply_preview(s)
 
 
+# настройки запекания общие для всех файлов и сессий: хранятся в папке конфигурации Blender
+SAVED = ("strength", "distance", "floor", "resolution", "min_part", "samples")
+_loading = False
+
+
+def _settings_path():
+    return os.path.join(bpy.utils.user_resource('CONFIG'), "kartoteka_ao.json")
+
+
+def _save_settings(self, context):
+    if _loading:
+        return
+    try:
+        os.makedirs(os.path.dirname(_settings_path()), exist_ok=True)
+        with open(_settings_path(), "w") as f:
+            json.dump({k: getattr(self, k) for k in SAVED}, f)
+    except OSError:
+        pass
+
+
+def _load_settings(scene):
+    global _loading
+    s = getattr(scene, "krt_ao", None)
+    if s is None or not os.path.exists(_settings_path()):
+        return
+    try:
+        with open(_settings_path()) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    _loading = True
+    try:
+        for k in SAVED:
+            if k in data:
+                try:
+                    setattr(s, k, data[k])
+                except (TypeError, ValueError):
+                    pass
+    finally:
+        _loading = False
+
+
+@bpy.app.handlers.persistent
+def _load_post(*_):
+    for sc in bpy.data.scenes:
+        _load_settings(sc)
+
+
+def _first_load():
+    _load_post()
+    return None
+
+
 class KRT_AOSettings(bpy.types.PropertyGroup):
     preview: bpy.props.BoolProperty(name="Preview AO", default=False, update=_preview_update,
                                     description="Show baked AO in the viewport (multiplies Base Color); never saved or exported")
     ao_only: bpy.props.BoolProperty(name="AO Only", default=False, update=_ao_only_update,
                                     description="Show only the baked AO texture in the viewport; never saved or exported")
-    strength: bpy.props.FloatProperty(name="Strength", default=2.5, min=0.5, max=6.0,
+    strength: bpy.props.FloatProperty(update=_save_settings, name="Strength", default=2.5, min=0.5, max=6.0,
                                       description="How dark the corners get")
-    distance: bpy.props.FloatProperty(name="Distance, m", default=2.5, min=0.2, max=20.0,
+    distance: bpy.props.FloatProperty(update=_save_settings, name="Distance, m", default=2.5, min=0.2, max=20.0,
                                       description="How far nearby surfaces cast occlusion")
-    floor: bpy.props.FloatProperty(name="Minimum", default=0.15, min=0.0, max=0.9,
+    floor: bpy.props.FloatProperty(update=_save_settings, name="Minimum", default=0.15, min=0.0, max=0.9,
                                    description="Darkest value, avoids black spots")
-    resolution: bpy.props.EnumProperty(name="Resolution", default='4096',
+    resolution: bpy.props.EnumProperty(update=_save_settings, name="Resolution", default='4096',
                                        items=[('1024', "1024", ""), ('2048', "2048", ""), ('4096', "4096", "")])
-    min_part: bpy.props.FloatProperty(name="Small parts up to, m²", default=0.3, min=0.0, max=10.0,
+    min_part: bpy.props.FloatProperty(update=_save_settings, name="Small parts up to, m²", default=0.3, min=0.0, max=10.0,
                                       description="Small separate parts get no occlusion but still occlude others")
     weld: bpy.props.BoolProperty(name="Weld", default=True, options={'HIDDEN'})
-    samples: bpy.props.IntProperty(name="Samples", default=256, min=16, max=2048)
+    samples: bpy.props.IntProperty(update=_save_settings, name="Samples", default=256, min=16, max=2048)
     own: bpy.props.BoolProperty(name="Own texture", default=False,
                                 description="Bake the selected objects into their own AO texture: other baked objects are left as they are. Materials shared with other objects are copied")
 
@@ -585,24 +642,84 @@ class KRT_OT_ao_bake(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class KRT_OT_ao_reset(bpy.types.Operator):
+    bl_idname = "object.krt_ao_reset"
+    bl_label = "Reset Bake AO Settings"
+    bl_description = "Return the Bake AO settings (strength, distance, samples, resolution…) to their defaults"
+
+    def execute(self, context):
+        for sc in bpy.data.scenes:
+            for k in SAVED:
+                sc.krt_ao.property_unset(k)
+        try:
+            os.remove(_settings_path())
+        except OSError:
+            pass
+        return {'FINISHED'}
+
+
+def _crash_reports():
+    dirs = {tempfile.gettempdir(), bpy.context.preferences.filepaths.temporary_directory or tempfile.gettempdir()}
+    files = [f for d in dirs for f in glob.glob(os.path.join(d, "*.crash.txt"))]
+    return sorted(files, key=os.path.getmtime, reverse=True)
+
+
+class KRT_OT_crash_report(bpy.types.Operator):
+    bl_idname = "wm.krt_crash_report"
+    bl_label = "Open Crash Report"
+    bl_description = "Open the latest Blender crash report (blender.crash.txt) to send it to the developers"
+
+    def execute(self, context):
+        files = _crash_reports()
+        if not files:
+            self.report({'INFO'}, f"No crash reports in {tempfile.gettempdir()}")
+            return {'CANCELLED'}
+        bpy.ops.wm.path_open(filepath=files[0])
+        self.report({'INFO'}, files[0])
+        return {'FINISHED'}
+
+
 class KRT_OT_ao_clear(bpy.types.Operator):
     bl_idname = "object.krt_ao_clear"
     bl_label = "Clear AO"
-    bl_description = "Remove the baked AO UV map and nodes"
+    bl_description = "Remove the baked AO from the selected objects (or from the whole scene if nothing is selected)"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
         if context.object and context.object.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
-        context.scene.krt_ao.preview = False
-        context.scene.krt_ao.ao_only = False
-        objs = [o for o in context.scene.objects if o.type == 'MESH']
-        _clear(objs)
+        s = context.scene.krt_ao
+        prev = s.preview or s.ao_only
+        if prev:
+            set_preview(False)
+        meshes = [o for o in context.scene.objects if o.type == 'MESH']
+        sel = [o for o in context.selected_objects if o.type == 'MESH']
+        objs = sel or meshes
+        kept = [o for o in meshes if o not in objs and o.data.uv_layers.get(UV_NAME)]
+        busy = {m for o in kept for m in _mats(o)}
         for o in objs:
+            uv = o.data.uv_layers.get(UV_NAME)
+            if uv and busy.intersection(_mats(o)):
+                # материал общий с запечённым объектом: развёртка в белый угол атласа, иначе он темнеет
+                for l in uv.data:
+                    l.uv = WHITE_UV
+            elif uv:
+                o.data.uv_layers.remove(uv)
+            if RECV_ATTR in o.data.attributes:
+                o.data.attributes.remove(o.data.attributes[RECV_ATTR])
             if IMG_KEY in o:
                 del o[IMG_KEY]
-        for img in [i for i in bpy.data.images if i.name.startswith(IMG_NAME)]:
+        # узлы затенения в материале остаются, пока им пользуется другой запечённый объект
+        for m in {m for o in objs for m in _mats(o)} - busy:
+            if m.use_nodes:
+                for n in [n for n in m.node_tree.nodes if n.get(NODE_TAG)]:
+                    m.node_tree.nodes.remove(n)
+        used = {o.get(IMG_KEY, IMG_NAME) for o in kept}
+        for img in [i for i in bpy.data.images if i.name.startswith(IMG_NAME) and i.name not in used]:
             bpy.data.images.remove(img)
+        if prev:
+            apply_preview(s)
+        self.report({'INFO'}, f"AO cleared: {len(objs)} objects" + (f", kept on {len(kept)}" if kept else ""))
         return {'FINISHED'}
 
 
@@ -676,7 +793,7 @@ class VIEW3D_PT_kartoteka_ao_export(bpy.types.Panel):
         self.layout.operator(KRT_OT_ao_export.bl_idname, icon='EXPORT')
 
 
-classes = (KRT_AOSettings, KRT_OT_ao_prepare, KRT_OT_ao_bake, KRT_OT_ao_clear, KRT_OT_ao_export, VIEW3D_PT_kartoteka_ao_export, VIEW3D_PT_kartoteka_ao)
+classes = (KRT_AOSettings, KRT_OT_ao_reset, KRT_OT_crash_report, KRT_OT_ao_prepare, KRT_OT_ao_bake, KRT_OT_ao_clear, KRT_OT_ao_export, VIEW3D_PT_kartoteka_ao_export, VIEW3D_PT_kartoteka_ao)
 
 
 def register():
@@ -685,10 +802,12 @@ def register():
     bpy.types.Scene.krt_ao = bpy.props.PointerProperty(type=KRT_AOSettings)
     bpy.app.handlers.save_pre.append(_save_pre)
     bpy.app.handlers.save_post.append(_save_post)
+    bpy.app.handlers.load_post.append(_load_post)
+    bpy.app.timers.register(_first_load, first_interval=0.5)
 
 
 def unregister():
-    for h, f in ((bpy.app.handlers.save_pre, _save_pre), (bpy.app.handlers.save_post, _save_post)):
+    for h, f in ((bpy.app.handlers.save_pre, _save_pre), (bpy.app.handlers.save_post, _save_post), (bpy.app.handlers.load_post, _load_post)):
         if f in h:
             h.remove(f)
     del bpy.types.Scene.krt_ao
