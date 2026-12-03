@@ -299,6 +299,11 @@ def _load_settings(scene):
 def _load_post(*_):
     for sc in bpy.data.scenes:
         _load_settings(sc)
+        # предпросмотр не переживает сохранение файла (узлы снимаются перед записью) — кнопки выключены
+        s = getattr(sc, "krt_ao", None)
+        if s is not None:
+            s["preview"] = False
+            s["ao_only"] = False
 
 
 def _first_load():
@@ -334,6 +339,10 @@ class KRT_OT_ao_prepare(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
+        with _safe_viewport(context):
+            return self._run(context)
+
+    def _run(self, context):
         s = context.scene.krt_ao
         objs = _bake_objects(context, s)
         if not objs:
@@ -362,6 +371,41 @@ class KRT_OT_ao_prepare(bpy.types.Operator):
         bpy.ops.mesh.select_mode(type='FACE')
         self.report({'INFO'}, f"Selected faces: {total}. Adjust the selection and press Bake")
         return {'FINISHED'}
+
+
+class _safe_viewport:
+    """На время операции окна 3D в Solid: Material Preview пересчитывал тангенсы посреди смены развёрток и ронял Blender 4.4 (BKE_mesh_calc_loop_tangent_ex)."""
+
+    def __init__(self, context):
+        self.spaces = [(sp, sp.shading.type) for w in context.window_manager.windows for a in w.screen.areas if a.type == 'VIEW_3D'
+                       for sp in a.spaces if sp.type == 'VIEW_3D' and sp.shading.type in ('MATERIAL', 'RENDERED')]
+
+    def __enter__(self):
+        for sp, _ in self.spaces:
+            sp.shading.type = 'SOLID'
+
+    def __exit__(self, *exc):
+        for o in bpy.context.scene.objects:
+            if o.type == 'MESH':
+                _uv_safe(o)
+        for sp, t in self.spaces:
+            try:
+                sp.shading.type = t
+            except Exception:
+                pass
+        return False
+
+
+def _uv_safe(o):
+    # у меша всегда есть развёртка для рендера и она не слой затенения: без неё тангенсы карты нормалей брали пустое имя
+    uvs = o.data.uv_layers
+    base = [u for u in uvs if u.name != UV_NAME]
+    if not base:
+        return
+    if not any(u.active_render for u in base):
+        base[0].active_render = True
+    if uvs.active is None:
+        uvs.active = base[0]
 
 
 def _link_uv_explicit(objs):
@@ -403,6 +447,10 @@ class KRT_OT_ao_bake(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
+        with _safe_viewport(context):
+            return self._run(context)
+
+    def _run(self, context):
         s = context.scene.krt_ao
         res = int(s.resolution)
         from_selection = context.object is not None and context.object.mode == 'EDIT'
@@ -686,6 +734,10 @@ class KRT_OT_ao_clear(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
+        with _safe_viewport(context):
+            return self._run(context)
+
+    def _run(self, context):
         if context.object and context.object.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         s = context.scene.krt_ao
