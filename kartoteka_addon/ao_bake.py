@@ -160,7 +160,7 @@ def set_preview(on, only=False):
             continue
         nt = m.node_tree
         parked = next((n for n in nt.nodes if n.get(PREVIEW_TAG) and n.get("krt_src")), None)
-        old = [n for n in nt.nodes if n.get(PREVIEW_TAG) and n.type != 'REROUTE']
+        old = [n for n in nt.nodes if n.get(PREVIEW_TAG) and n.type == 'MIX']
         for mix in old:
             base = _principled_base(nt)
             a = mix.inputs[6]
@@ -179,6 +179,8 @@ def set_preview(on, only=False):
             nt.nodes.remove(mix)
         if parked:
             nt.nodes.remove(parked)
+        for n in [n for n in nt.nodes if n.get(PREVIEW_TAG) and n.type == 'SEPARATE_COLOR']:
+            nt.nodes.remove(n)
         if not on:
             continue
         img = next((n for n in nt.nodes if n.get(NODE_TAG) and n.type == 'TEX_IMAGE'), None) or _imported_ao(nt)
@@ -208,7 +210,12 @@ def set_preview(on, only=False):
             if mix.inputs[6].is_linked:
                 nt.links.remove(mix.inputs[6].links[0])
             mix.inputs[6].default_value = (1, 1, 1, 1)
-        nt.links.new(img.outputs[0], mix.inputs[7])
+        # затенение — красный канал: у загруженных glTF это общая текстура ORM (G — шероховатость, B — металл), цветом она красит материал
+        sep = nt.nodes.new('ShaderNodeSeparateColor')
+        sep[PREVIEW_TAG] = 1
+        sep.location = (mix.location.x - 180, mix.location.y - 60)
+        nt.links.new(img.outputs[0], sep.inputs[0])
+        nt.links.new(sep.outputs[0], mix.inputs[7])
         nt.links.new(mix.outputs[2], base)
 
 
@@ -395,12 +402,18 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                     if m and any(x not in objs and x.type == 'MESH' and m in _mats(x) for x in context.scene.objects):
                         slot.material = m.copy()
         prior = [o for o in context.scene.objects if o.type == 'MESH' and o not in objs and o.visible_get()
-                 and o.data.uv_layers.get(UV_NAME) and RECV_ATTR in o.data.attributes
-                 and o.get(IMG_KEY, IMG_NAME) == img_name]
+                 and o.data.uv_layers.get(UV_NAME) and o.get(IMG_KEY, IMG_NAME) == img_name]
         for o in prior:
-            vals = [False] * len(o.data.polygons)
-            o.data.attributes[RECV_ATTR].data.foreach_get("value", vals)
-            recv_by[o.name] = {i for i, v in enumerate(vals) if v}
+            if RECV_ATTR in o.data.attributes:
+                vals = [False] * len(o.data.polygons)
+                o.data.attributes[RECV_ATTR].data.foreach_get("value", vals)
+                recv_by[o.name] = {i for i, v in enumerate(vals) if v}
+            else:
+                # запечённые версиями до 1.2.11: запечённые грани — те, что не в белом углу атласа
+                uvd = o.data.uv_layers[UV_NAME].data
+                recv_by[o.name] = {p.index for p in o.data.polygons
+                                   if any(abs(uvd[li].uv.x - WHITE_UV[0]) > 1e-3 or abs(uvd[li].uv.y - WHITE_UV[1]) > 1e-3 for li in p.loop_indices)}
+        prior = [o for o in prior if recv_by[o.name]]
         objs = objs + prior
 
         prev = s.preview or s.ao_only
