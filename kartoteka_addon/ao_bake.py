@@ -12,6 +12,8 @@ FOLIAGE = ('Leaves', 'Needles', 'Bark', 'Trunk', 'Branch')
 # мягкая ткань (подушки, обивка) прижата к каркасу и запекается чёрной — затенение ей не нужно
 SKIP = ('Glass', 'Curtain', 'Cloth', 'Fabric', 'Textile')
 WHITE_UV = (0.995, 0.995)
+RECV_ATTR = "krt_ao_recv"
+IMG_KEY = "krt_ao_img"
 
 
 def _mats(o):
@@ -60,7 +62,8 @@ def _escape_dirs(n=24):
 def _scene_bvh(context):
     verts, polys = [], []
     for o in context.scene.objects:
-        if o.type != 'MESH' or not o.visible_get() or _has(o, FOLIAGE):
+        # стекло не закрывает от неба: комнаты за остеклением видны снаружи и тоже запекаются
+        if o.type != 'MESH' or not o.visible_get() or _has(o, FOLIAGE) or _has(o, ('Glass',)):
             continue
         M = o.matrix_world
         base = len(verts)
@@ -256,6 +259,8 @@ class KRT_AOSettings(bpy.types.PropertyGroup):
                                       description="Small separate parts get no occlusion but still occlude others")
     weld: bpy.props.BoolProperty(name="Weld", default=True, options={'HIDDEN'})
     samples: bpy.props.IntProperty(name="Samples", default=256, min=16, max=2048)
+    own: bpy.props.BoolProperty(name="Own texture", default=False,
+                                description="Bake the selected objects into their own AO texture: other baked objects are left as they are. Materials shared with other objects are copied")
 
 
 class KRT_OT_ao_prepare(bpy.types.Operator):
@@ -318,6 +323,8 @@ def _clear(objs):
         uv = o.data.uv_layers.get(UV_NAME)
         if uv:
             o.data.uv_layers.remove(uv)
+        if RECV_ATTR in o.data.attributes:
+            o.data.attributes.remove(o.data.attributes[RECV_ATTR])
         for m in _mats(o):
             if not m.use_nodes:
                 continue
@@ -376,6 +383,26 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                 recv_by[o.name] = _auto_receivers(o, bm, s, tree, dirs)
                 bm.free()
 
+        # общий атлас или своя текстура выделенных; запечённые раньше в ту же текстуру пекутся заново вместе с новыми
+        img_name = IMG_NAME
+        if s.own:
+            groups = {o.get(IMG_KEY) for o in objs}
+            g = next(iter(groups)) if len(groups) == 1 else None
+            img_name = g if g and g != IMG_NAME else (IMG_NAME + "_" + objs[0].name)[:63]
+            for o in objs:
+                for slot in o.material_slots:
+                    m = slot.material
+                    if m and any(x not in objs and x.type == 'MESH' and m in _mats(x) for x in context.scene.objects):
+                        slot.material = m.copy()
+        prior = [o for o in context.scene.objects if o.type == 'MESH' and o not in objs and o.visible_get()
+                 and o.data.uv_layers.get(UV_NAME) and RECV_ATTR in o.data.attributes
+                 and o.get(IMG_KEY, IMG_NAME) == img_name]
+        for o in prior:
+            vals = [False] * len(o.data.polygons)
+            o.data.attributes[RECV_ATTR].data.foreach_get("value", vals)
+            recv_by[o.name] = {i for i, v in enumerate(vals) if v}
+        objs = objs + prior
+
         prev = s.preview or s.ao_only
         if prev:
             set_preview(False)
@@ -415,6 +442,9 @@ class KRT_OT_ao_bake(bpy.types.Operator):
         bpy.ops.object.mode_set(mode='OBJECT')
         for o in objs:
             recv = recv_by[o.name]
+            o[IMG_KEY] = img_name
+            attr = o.data.attributes.new(RECV_ATTR, 'BOOLEAN', 'FACE')
+            attr.data.foreach_set("value", [p.index in recv for p in o.data.polygons])
             uvd = o.data.uv_layers[UV_NAME].data
             for p in o.data.polygons:
                 for li in p.loop_indices:
@@ -424,11 +454,11 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                     else:
                         uvd[li].uv = WHITE_UV
 
-        img = bpy.data.images.get(IMG_NAME)
+        img = bpy.data.images.get(img_name)
         if img and (img.size[0] != res):
             bpy.data.images.remove(img)
             img = None
-        img = img or bpy.data.images.new(IMG_NAME, res, res, alpha=False)
+        img = img or bpy.data.images.new(img_name, res, res, alpha=False)
         for m in users:
             if not m.use_nodes:
                 m.use_nodes = True
@@ -450,6 +480,10 @@ class KRT_OT_ao_bake(bpy.types.Operator):
             sc.render.engine = 'CYCLES'
             try:
                 prefs = context.preferences.addons['cycles'].preferences
+                # видеокарта, уже выбранная в настройках Blender, не перебирается: перебор бэкендов ронял Blender на части Windows-машин
+                if prefs.compute_device_type != 'NONE' and any(d.use and d.type != 'CPU' for d in prefs.devices):
+                    sc.cycles.device = 'GPU'
+                    raise StopIteration
                 for t in ('OPTIX', 'CUDA', 'HIP', 'METAL', 'ONEAPI'):
                     try:
                         prefs.compute_device_type = t
@@ -461,7 +495,7 @@ class KRT_OT_ao_bake(bpy.types.Operator):
                             break
                     except TypeError:
                         continue
-            except Exception:
+            except (Exception, StopIteration):
                 pass
             sc.cycles.samples = s.samples
             if not sc.world:
@@ -534,7 +568,7 @@ class KRT_OT_ao_bake(bpy.types.Operator):
 
         if prev:
             apply_preview(s)
-        self.report({'INFO'}, f"AO baked: {res}px, {len(objs)} objects")
+        self.report({'INFO'}, f"AO baked into {img_name}: {res}px, {len(objs)} objects" + (f" (incl. {len(prior)} baked before)" if prior else ""))
         return {'FINISHED'}
 
 
@@ -551,8 +585,10 @@ class KRT_OT_ao_clear(bpy.types.Operator):
         context.scene.krt_ao.ao_only = False
         objs = [o for o in context.scene.objects if o.type == 'MESH']
         _clear(objs)
-        img = bpy.data.images.get(IMG_NAME)
-        if img:
+        for o in objs:
+            if IMG_KEY in o:
+                del o[IMG_KEY]
+        for img in [i for i in bpy.data.images if i.name.startswith(IMG_NAME)]:
             bpy.data.images.remove(img)
         return {'FINISHED'}
 
@@ -605,6 +641,7 @@ class VIEW3D_PT_kartoteka_ao(bpy.types.Panel):
         col.prop(s, "min_part")
         col.prop(s, "samples")
         col.prop(s, "resolution")
+        col.prop(s, "own")
         row = self.layout.row(align=True)
         row.prop(s, "preview", toggle=True, icon='HIDE_OFF')
         row.prop(s, "ao_only", toggle=True, icon='IMAGE_ALPHA')
