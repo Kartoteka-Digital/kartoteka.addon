@@ -304,6 +304,11 @@ def _load_post(*_):
         if s is not None:
             s["preview"] = False
             s["ao_only"] = False
+    # до первой отрисовки: файл с потерянной развёрткой для рендера ронял Blender 4.4 уже при открытии в Material Preview
+    for o in bpy.data.objects:
+        if o.type == 'MESH':
+            _uv_safe(o)
+    _fix_normal_maps()
 
 
 def _first_load():
@@ -406,6 +411,16 @@ def _uv_safe(o):
         base[0].active_render = True
     if uvs.active is None:
         uvs.active = base[0]
+
+
+def _fix_normal_maps():
+    # Normal Map со ссылкой на несуществующую развёртку — пустое имя тангенсов; сбрасываем на развёртку по умолчанию
+    names = {u.name for o in bpy.data.objects if o.type == 'MESH' for u in o.data.uv_layers}
+    for m in bpy.data.materials:
+        if m.use_nodes and m.node_tree:
+            for n in m.node_tree.nodes:
+                if n.type == 'NORMAL_MAP' and n.uv_map and n.uv_map not in names:
+                    n.uv_map = ""
 
 
 def _link_uv_explicit(objs):
