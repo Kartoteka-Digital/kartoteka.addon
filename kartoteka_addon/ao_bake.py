@@ -21,7 +21,11 @@ IMG_KEY = "krt_ao_img"
 
 
 def _mats(o):
-    return [s.material for s in o.material_slots if s.material]
+    ms = [s.material for s in o.material_slots if s.material]
+    for v in getattr(o.data, "gltf2_variant_mesh_data", ()):
+        if v.material and v.material not in ms:
+            ms.append(v.material)
+    return ms
 
 
 def _has(o, keys):
